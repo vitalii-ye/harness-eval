@@ -1,0 +1,19 @@
+schema_version = "1.4"
+
+[metadata]
+difficulty = "easy"
+category = "coding"
+tags = ["python", "algorithms"]
+
+[agent]
+timeout_sec = 180
+
+[verifier]
+timeout_sec = 30
+
+[environment]
+workdir = "/app"
+build_timeout_sec = 600
+cpus = 1
+memory_mb = 2048
+storage_mb = 4096

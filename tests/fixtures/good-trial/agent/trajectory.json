@@ -1,0 +1,17 @@
+{
+  "schema_version": "ATIF-v1.7",
+  "session_id": "fixture-trial",
+  "agent": {"name": "pi", "version": "1.12.0", "model_name": "openai/fixture-model"},
+  "steps": [
+    {"step_id": 1, "source": "user", "message": "Inspect the example runs."},
+    {
+      "step_id": 2,
+      "source": "agent",
+      "message": "Inspecting runs.py.",
+      "tool_calls": [{"tool_call_id": "call_1", "function_name": "read", "arguments": {"path": "runs.py"}}],
+      "observation": {"results": [{"source_call_id": "call_1", "content": "Visible tool output."}]}
+    },
+    {"step_id": 3, "source": "agent", "message": "Inspection complete."}
+  ],
+  "final_metrics": {"total_prompt_tokens": 42, "total_steps": 3}
+}

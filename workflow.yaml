@@ -1,0 +1,47 @@
+workflows:
+  offline-replay:
+    depends_on:
+      - "pi_eval/**"
+      - "tasks/runs/**"
+      - "tests/**"
+      - "pyproject.toml"
+      - "uv.lock"
+      - "README.md"
+      - "workflow.yaml"
+      - ".gitattributes"
+    verification:
+      - "uv sync --offline --locked --no-python-downloads"
+      - "uv run --offline --locked python -m pytest -q"
+      - "uv run --offline --locked atif validate tests/fixtures/good-trial/agent/trajectory.json"
+      - "uv run --offline --locked python -m pi_eval report tests/fixtures/good-trial"
+      - "uv run --offline --locked python -m pi_eval report tests/fixtures/good-trial --test-judge"
+  harbor-docker:
+    depends_on:
+      - "pi_eval/harbor_cli.py"
+      - "pi_eval/__init__.py"
+      - "tasks/runs/**"
+      - "tests/test_task.py"
+      - "pyproject.toml"
+      - "uv.lock"
+      - "README.md"
+      - "workflow.yaml"
+      - ".gitattributes"
+    # Requires Docker/Compose on a provisioned Linux-container host; never invokes a model.
+    verification:
+      - "docker build -t pi-eval-runs:1.12.0 tasks/runs/environment"
+      - "docker run --rm --network none --entrypoint pi pi-eval-runs:1.12.0 --version"
+      - "uv run --offline --locked python -m pi_eval.harbor_cli run --path tasks/runs --agent oracle --env docker --jobs-dir jobs --job-name runs-oracle"
+  harbor-pi-live:
+    depends_on:
+      - "pi_eval/**"
+      - "tasks/runs/**"
+      - "tests/**"
+      - "pyproject.toml"
+      - "uv.lock"
+      - "README.md"
+      - "workflow.yaml"
+      - ".gitattributes"
+    # Only safe contract checks run automatically; the paid trial in README is manual opt-in.
+    verification:
+      - "uv run --offline --locked python -m pi_eval.harbor_cli agent schema pi_eval.agent:PiAgent"
+      - "uv run --offline --locked python -m pytest -q tests/test_adapter.py tests/test_conversion.py"

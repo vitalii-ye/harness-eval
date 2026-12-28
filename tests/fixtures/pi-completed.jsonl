@@ -1,0 +1,8 @@
+{"type":"session","version":3,"id":"f8d75f5f-c1af-451d-9610-f2d86bc75ce7","timestamp":"2026-01-01T00:00:00.000Z","cwd":"/app"}
+{"type":"message_end","message":{"role":"user","content":[{"type":"text","text":"Inspect the example runs."}],"timestamp":1767225600000}}
+{"type":"message_update","message":{"role":"assistant","content":[{"type":"text","text":"SENTINEL_STREAMING_SNAPSHOT"}],"usage":{"input":700,"output":700},"timestamp":1767225600001}}
+{"type":"message_end","message":{"role":"assistant","content":[{"type":"thinking","thinking":"SENTINEL_PRIVATE_THINKING","thinkingSignature":"SENTINEL_THINKING_SIGNATURE"},{"type":"toolCall","id":"call_1","name":"read","arguments":{"path":"runs.py"},"thoughtSignature":"SENTINEL_TOOL_SIGNATURE"}],"api":"openai-responses","provider":"openai","model":"fixture-model","usage":{"input":42,"cacheRead":0},"stopReason":"toolUse","timestamp":1767225600002}}
+{"type":"message_end","message":{"role":"toolResult","toolCallId":"call_1","toolName":"read","content":[{"type":"text","text":"Visible tool output."}],"isError":false,"details":{"debug":"SENTINEL_TOOL_DETAILS"},"timestamp":1767225600003}}
+{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"Inspection complete.","textSignature":"SENTINEL_TEXT_SIGNATURE"}],"provider":"openai","model":"fixture-model","providerMetadata":{"extra":"SENTINEL_PROVIDER_METADATA"},"usage":{"output":0},"stopReason":"stop","timestamp":1767225600004}}
+{"type":"agent_end","messages":[{"role":"assistant","content":[{"type":"text","text":"SENTINEL_AGENT_END_SNAPSHOT"}],"usage":{"input":800,"output":800}}]}
+{"type":"agent_settled"}

@@ -1,0 +1,7 @@
+{
+  "status": "completed",
+  "pi_version": "1.12.0",
+  "model": "openai/fixture-model",
+  "returncode": 0,
+  "diagnostics": []
+}
