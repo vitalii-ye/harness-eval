@@ -1,0 +1,92 @@
+"""Build only on a runtime/task cache miss. Trial files never enter a build context."""
+import hashlib
+import json
+import os
+import subprocess
+import time
+from contextlib import contextmanager
+from pathlib import Path
+
+RUNTIME = Path(__file__).resolve().parents[1] / "eval_runtime"
+AGENT = "/home/node/agent"
+
+
+def hashes(folder):
+    return {p.relative_to(folder).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()
+            for p in sorted(folder.rglob("*")) if p.is_file()}
+
+
+def fingerprint(data):
+    return hashlib.sha256(json.dumps(data, sort_keys=True).encode()).hexdigest()
+
+
+def docker(*args, timeout=120, check=True, data=None):
+    result = subprocess.run(["docker", *args], input=data, capture_output=True, timeout=timeout)
+    if check and result.returncode:
+        raise RuntimeError(f"Docker {args[0]} failed (exit {result.returncode})")
+    return result
+
+
+def image_for(task):
+    env = task / "environment"
+    tag = "pi-eval:" + fingerprint([hashes(env), hashes(RUNTIME)])[:24]
+    if docker("image", "inspect", tag, check=False).returncode:
+        base = tag + "-base"
+        docker("build", "-t", base, str(env), timeout=900)
+        docker("build", "--build-arg", "BASE=" + base, "-t", tag, str(RUNTIME), timeout=900)
+    return tag
+
+
+@contextmanager
+def container(image, *opts):
+    cid = docker("run", "-d", "--init", "--cpus=1", "--memory=2g", "--pids-limit=256",
+                 *opts, "--entrypoint", "sleep", image, "infinity").stdout.decode().strip()
+    try:
+        yield cid
+    finally:
+        docker("rm", "-f", cid, check=False)
+
+
+def verify(image, cid, tests):
+    # Move the candidate as a tar stream, never extract agent-controlled files on the host.
+    with container(image, "--network=none") as clean:
+        docker("exec", clean, "sh", "-c", "find /app -mindepth 1 -delete")
+        archive = docker("cp", cid + ":/app/.", "-").stdout
+        docker("cp", "-", clean + ":/app", data=archive)
+        docker("cp", str(tests), clean + ":/tests")
+        docker("exec", "-u", "root", clean, "sh", "-c",
+               "mkdir -p /logs/verifier; chown node /logs/verifier; chmod -R a+rX /tests")
+        docker("exec", clean, "sh", "/tests/test.sh", timeout=30)
+        value = docker("exec", clean, "cat", "/logs/verifier/reward.txt").stdout.strip()
+        if value not in (b"0", b"1"):
+            raise RuntimeError("Invalid verifier reward")
+        return int(value)
+
+
+def trial(task, snapshot):
+    image = image_for(task)
+    prompt = (task / "instruction.md").read_text(encoding="utf-8").strip()
+    with container(image) as cid:
+        docker("cp", str(snapshot), cid + ":/opt/harness")
+        docker("exec", "-u", "root", cid, "chmod", "-R", "a+rX", "/opt/harness")
+        docker("exec", cid, "node", "/opt/harness/scripts/setup.mjs", "--apply")
+        if (snapshot / ".pi/extensions").is_dir():
+            docker("exec", cid, "cp", "-R", "/opt/harness/.pi/extensions", AGENT + "/")
+        # Fail before any API request if the command template or agent extension is missing.
+        listing = docker("exec", "-i", cid, "pi", "--mode", "rpc", "--no-session",
+                         data=b'{"type":"get_commands"}\n', timeout=45)
+        commands = {item["name"] for line in listing.stdout.splitlines() if line.startswith(b"{")
+                    for item in json.loads(line).get("data", {}).get("commands", [])}
+        if not {"go", "skill:go", "subagents"}.issubset(commands):
+            raise RuntimeError("Pi did not load the go template, skill and subagent extension")
+        start = time.monotonic()
+        # Only the model process gets the selected credential. No global Pi home is mounted.
+        process = docker("exec", "-e", "OPENAI_API_KEY", cid, "pi", "--print", "--mode", "json",
+                         "--", "/go " + prompt, timeout=int(os.getenv("EVAL_TIMEOUT", "1800")), check=False)
+        elapsed = round(time.monotonic() - start, 2)
+        usage = json.loads(docker("exec", "-i", cid, "python3", "-", AGENT + "/sessions",
+                                  data=Path(__file__).with_name("usage.py").read_bytes()).stdout)
+        reward = verify(image, cid, task / "tests")
+        ok = process.returncode == 0 and usage["finished"]
+        return {**usage, "seconds": elapsed, "image": image, "reward": reward,
+                "status": ("pass" if reward else "fail") if ok else "incomplete"}

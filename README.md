@@ -2,6 +2,29 @@
 
 This evaluates the real Pi CLI on one trusted Harbor coding task. Harbor's deterministic verifier owns the correctness reward. The Pi adapter exports a sanitized ATIF v1.7 trajectory; Pydantic Evals reports correctness, agent health, runtime and measured usage separately. A local fixture demonstrates the report without Docker or credentials.
 
+## Fast harness iteration (Windows PowerShell)
+
+Use this checkout next to `../harness`. From the repository root run `uv sync --locked` once. With the project virtual environment on PATH, the only commands are:
+
+```powershell
+eval run all
+eval run runs
+eval compare
+eval compare 001 002
+eval compare 001
+eval history
+```
+
+In a fresh PowerShell terminal use `$env:Path = "$PWD\.venv\Scripts;$env:Path"` or prefix the commands with `uv run` (for example `uv run eval history`). No PowerShell activation script is required. `runs` is the current task name. Each invocation of run gets a single sequential ID, including a suite. Comparisons use the last two IDs, the two supplied IDs in order, or the supplied ID followed by the latest. Positive deltas mean the second run used more. History timestamps are UTC.
+
+Live runs require Docker running Linux containers and OPENAI_API_KEY. Running a task sends prompts and selected code to OpenAI and incurs API usage. Only evaluate trusted tasks and harnesses. The generated agent can execute commands with the API key in its environment. No global Pi sessions, subscription login or config are mounted. Set EVAL_TIMEOUT to override the 1800 second agent limit per task.
+
+Each run freezes working copies of .pi/{agents,skills,prompts,extensions}, .pi/settings.json, .pi/models.json and scripts/setup.mjs, including untracked resources. Keep secrets out of these folders. See jobs/eval/<id>/harness and run.json. A suite shares one snapshot. The task image is built on the first cache miss from the task environment and eval_runtime alone. Later edits to the harness never enter the build context. Pi 1.12.0 and the locked npm dependencies (pi-subagents 0.91.0 and pi-btw 0.11.1) are preinstalled. Update eval_runtime/package.json and its lock together when changing npm dependencies.
+
+The CLI directly uses Docker with the existing Harbor task layout. Each task needs an environment/Dockerfile based on the runs template with a node user, Pi, Python and starter in /app, instruction.md, task.toml and tests/test.sh writing a binary reward to /logs/verifier/reward.txt. A trial installs the snapshot in a fresh container, invokes /go, and checks the resulting /app in a separate network-disabled verifier. Pass requires Pi completion and reward 1. The lower-level Harbor/ATIF adapter below is separate.
+
+Metrics come from assistant messages in trial-local parent and child logs. A parent usage summary is used only when its child session is absent. In that case tool and request counts are lower bounds. Cost is Pi's estimate. Duration covers the agent, excluding build and verification. Raw session text is discarded with the container.
+
 ## Credential-free host verification
 
 Use Python 3.13 and uv 0.12.10 from the repository root. Provision `.venv` once using the public PyPI sources pinned in `uv.lock`; that step can use the network:
