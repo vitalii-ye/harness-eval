@@ -87,6 +87,6 @@ def trial(task, snapshot):
         usage = json.loads(docker("exec", "-i", cid, "python3", "-", AGENT + "/sessions",
                                   data=Path(__file__).with_name("usage.py").read_bytes()).stdout)
         reward = verify(image, cid, task / "tests")
-        ok = process.returncode == 0 and usage["finished"]
+        ok = process.returncode == 0 and usage["finished"] and not usage.get("provider_error")
         return {**usage, "seconds": elapsed, "image": image, "reward": reward,
                 "status": ("pass" if reward else "fail") if ok else "incomplete"}

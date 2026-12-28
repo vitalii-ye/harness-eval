@@ -9,13 +9,14 @@ Use this checkout next to `../harness`. From the repository root run `uv sync --
 ```powershell
 eval run all
 eval run runs
+eval run runs --repeat 3
 eval compare
 eval compare 001 002
 eval compare 001
 eval history
 ```
 
-In a fresh PowerShell terminal use `$env:Path = "$PWD\.venv\Scripts;$env:Path"` or prefix the commands with `uv run` (for example `uv run eval history`). No PowerShell activation script is required. `runs` is the current task name. Each invocation of run gets a single sequential ID, including a suite. Comparisons use the last two IDs, the two supplied IDs in order, or the supplied ID followed by the latest. Positive deltas mean the second run used more. History timestamps are UTC.
+In a fresh PowerShell terminal use `$env:Path = "$PWD\.venv\Scripts;$env:Path"` or prefix the commands with `uv run` (for example `uv run eval history`). No PowerShell activation script is required. `runs` is the current task name. Each invocation of run gets a single sequential ID, including a suite. Comparisons use the last two IDs, the two supplied IDs in order, or the supplied ID followed by the latest. Positive deltas mean the second run used more. --repeat stores every trial under one ID and compares means of completed trials, along with pass counts and the cost range. Differences inside that range are noise. History timestamps are UTC.
 
 Live runs require Docker running Linux containers and OPENAI_API_KEY. Running a task sends prompts and selected code to OpenAI and incurs API usage. Only evaluate trusted tasks and harnesses. The generated agent can execute commands with the API key in its environment. No global Pi sessions, subscription login or config are mounted. Set EVAL_TIMEOUT to override the 1800 second agent limit per task.
 
@@ -87,3 +88,15 @@ uv run --offline --locked python -m pi_eval report "jobs/runs-pi/<trial>"
 The CLI writes one versioned JSON report to stdout. A report can describe a failed trial without itself exiting nonzero. The numeric `reward` comes only from Harbor's `verifier_result.rewards.reward`: zero is a measured failure; unavailable or malformed values are `null`. `reward_status=excluded` marks an observed reward that Harbor declares invalid for aggregation; a non-boolean `reward_valid` is malformed. `trial_status`, `agent_status`, and `trajectory_status` show distinct execution and artifact conditions. Invalid timing, contradictory Pi exit status, or invalid ATIF usage is reported separately and does not erase an otherwise valid verifier reward. Missing duration, counters and token fields are `null`, not zero. Pi usage totals include reported assistant, tool-result, and compaction usage; they aren't imputations for unmeasured turns. Tool-result usage is attributed to its calling step. Compaction contributes only to the final metrics, never to conversation text or step count. A valid ATIF prefix can have lower totals than a completed run.
 
 `--test-judge` uses Pydantic AI's local `TestModel`. Its typed output is a demonstration, not an assessment of correctness. The Python API accepts a separately opted-in live `Judge(model=..., allow_live=True)` configured by the caller; there is no live judge command. Only scalar operational status, duration and token/tool counts go to the judge, not prompts, paths, model IDs, trajectory text or reward. A failed judge is marked separately and cannot supply or replace the Harbor reward.
+
+## Local interactive evaluation with ChatGPT
+
+From Windows PowerShell use `uv run python -m pi_eval.local returns` for the SQLite order service or `uv run python -m pi_eval.local runs` for the original smoke test. Pi uses your local login and tools in a fresh temporary Git repository. This is a trusted local task, not an OS sandbox. Submit the prefilled prompt and use /quit after completion to trigger network-disabled Docker verification.
+
+The returns task includes a warehouse reconciliation defect. A repair is observed only if QA or review reports FAIL and another implementation pass follows. First-pass success is valid. The final verifier checks the candidate independently. Inspect tasks.returns.stages in the run JSON for ordered role outcomes, model and effort. These are worker-reported outcomes, not proof of the actions taken. The next run compares with the most recent evaluation of the same task.
+
+Add `--repeat 3` to run several trials under one ID. Each opens its own Pi session, and an unfinished trial stops the series. Every stage records its repair cycle, tokens, requests, tool calls and cost, and `repairs` counts implementation passes that followed a failed check.
+
+Local runs keep raw Pi transcripts in `jobs/eval/<id>/sessions/<trial>`. `jobs/` is ignored by Git, but the transcripts contain prompts, code and command output, so review them before sharing. Docker runs still discard theirs because the API key is present in that environment. Interactive workers come from your global Pi install, so run the harness setup before evaluating changed roles.
+
+Add `--headless` to run without the UI. It uses the same login but loads the snapshot's roles from the disposable project, so the global install can stay older. The supervisor bridge setting still comes from the global install.

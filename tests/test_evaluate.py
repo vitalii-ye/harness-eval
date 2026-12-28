@@ -54,6 +54,10 @@ def test_iteration(tmp_path, monkeypatch, capsys):
             assert "feature only in 001" in output
             assert ".pi/agents/new.md" in output and skill.as_posix() in output
     assert cli.main(["compare", "999"]) == 2
+    assert cli.main(["run", "runs", "--repeat", "2"]) == 0
+    task = cli.history()[-1]["tasks"]["runs"]
+    assert task["passed"] == 2 and task["agents"]["sigma"]["input"] == 55
+    assert "passed 2/2" in capsys.readouterr().out
 
 
 def test_image_cache(tmp_path, monkeypatch):

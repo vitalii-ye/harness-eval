@@ -1,0 +1,9 @@
+workflows:
+  orders:
+    depends_on: ["**/*.py", "*.py"]
+    verification:
+      - python -B -m unittest discover -v
+  reconciliation:
+    depends_on: ["storage.py", "returns_service.py", "warehouse.py", "orders.py"]
+    verification:
+      - python -B warehouse_probe.py

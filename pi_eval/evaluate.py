@@ -54,6 +54,55 @@ def save(folder, run):
     tmp.replace(folder / "run.json")
 
 
+def aggregate(trials):
+    # One trial keeps its original shape. Repeats report means so runs stay comparable.
+    if len(trials) == 1:
+        return trials[0]
+    states = [t["status"] for t in trials]
+    passed = states.count("pass")
+    status = "pass" if passed == len(trials) else "fail" if set(states) <= {"pass", "fail"} else "incomplete"
+    result = {"status": status, "passed": passed, "trials": trials}
+    # Interrupted trials would understate usage, so only completed ones enter the means.
+    done = [t for t in trials if t["status"] in ("pass", "fail") and "agents" in t]
+    if done:
+        names = sorted({name for t in done for name in t["agents"]})
+        result["agents"] = {name: {field: round(sum(t["agents"].get(name, {}).get(field, 0) for t in done) / len(done),
+                                                6 if field == "cost" else 1)
+                                   for field in FIELDS} for name in names}
+        seconds = [t["seconds"] for t in done if t.get("seconds") is not None]
+        result["seconds"] = round(sum(seconds) / len(seconds), 2) if seconds else None
+        result["repairs"] = round(sum(t.get("repairs", 0) for t in done) / len(done), 2)
+        result["image"] = done[0].get("image")
+    return result
+
+
+def summary(result):
+    trials = result.get("trials", [result])
+    costs = [sum(a.get("cost", 0) for a in t["agents"].values()) for t in trials
+             if "agents" in t and t["status"] in ("pass", "fail")]
+    spread = f"cost {min(costs):.4f}-{max(costs):.4f} over {len(costs)} completed" if costs else "no completed trials"
+    passed = sum(t["status"] == "pass" for t in trials)
+    return f"passed {passed}/{len(trials)}, repairs {result.get('repairs', 'unknown')}, {spread}"
+
+
+def stage_table(result):
+    for number, item in enumerate(result.get("trials", [result]), 1):
+        if not item.get("stages"):
+            continue
+        print(f"Trial {number} stages")
+        print(f"{'cycle':>5}  {'agent':12}{'outcome':13}" + "".join(f"{key:>12}" for key in FIELDS))
+        for s in item["stages"]:
+            print(f"{s.get('cycle', 0):>5}  {s['agent']:12}{s['outcome']:13}"
+                  + "".join(f"{s.get(k, 0):>12,.4f}" if k == "cost" else f"{s.get(k, 0):>12,}" for k in FIELDS))
+
+
+def repeat_count(value):
+    count = int(value)
+    if count < 1:
+        raise argparse.ArgumentTypeError("repeat must be at least 1")
+    return count
+
+
 def metrics(before, after):
     print(f"{'agent':16}" + "".join(f"{key:>12}" for key in FIELDS))
     totals = dict.fromkeys(FIELDS, 0)
@@ -65,11 +114,13 @@ def metrics(before, after):
                 value = totals[field]
             else:
                 totals[field] += value
+            if field != "cost" and isinstance(value, float):
+                value = round(value, 1)
             values.append(f"{value:>12,.4f}" if field == "cost" else f"{value:>12,}")
         print(f"{name:16}" + "".join(values))
 
 
-def run_tasks(selection):
+def run_tasks(selection, repeat=1):
     tasks = {p.name: p for p in sorted((ROOT / "tasks").iterdir()) if (p / "task.toml").is_file()}
     selected = list(tasks) if selection == "all" else [selection]
     if not selected or any(n not in tasks for n in selected):
@@ -87,17 +138,23 @@ def run_tasks(selection):
     print(f"Run {folder.name}  {selection}  harness {run['hash'][:12]}", flush=True)
     try:
         for name in selected:
-            print(f"Running {name}", flush=True)
             task = tasks[name]
-            try:
-                result = trial(task, bundle)
-            except (RuntimeError, OSError, ValueError, subprocess.TimeoutExpired) as exc:
-                reason = "Timeout" if isinstance(exc, subprocess.TimeoutExpired) else str(exc)
-                result = {"status": "error", "error": reason}
-            result["task_hash"] = fingerprint(hashes(task))
-            run["tasks"][name] = result
-            save(folder, run)
-            print(result["status"], result.get("error", ""), result.get("seconds", "-"), "s")
+            task_hash = fingerprint(hashes(task))
+            trials = []
+            for number in range(1, repeat + 1):
+                print(f"Running {name} {number}/{repeat}", flush=True)
+                try:
+                    item = trial(task, bundle)
+                except (RuntimeError, OSError, ValueError, subprocess.TimeoutExpired) as exc:
+                    reason = "Timeout" if isinstance(exc, subprocess.TimeoutExpired) else str(exc)
+                    item = {"status": "error", "error": reason}
+                trials.append(item)
+                result = {**aggregate(trials), "task_hash": task_hash}
+                run["tasks"][name] = result
+                save(folder, run)
+                print(item["status"], item.get("error", ""), item.get("seconds", "-"), "s")
+            print(name, summary(result))
+            stage_table(result)
             if "agents" in result:
                 metrics({}, result["agents"])
         run["status"] = "pass" if all(t["status"] == "pass" for t in run["tasks"].values()) else "failed"
@@ -132,6 +189,8 @@ def compare(ids):
         print(name, x["status"], "->", y["status"], "seconds", x.get("seconds"), "->", y.get("seconds"))
         if x["task_hash"] != y["task_hash"] or x.get("image") != y.get("image"):
             print("Warning: task or runtime changed")
+        print(f"  {a['id']}: {summary(x)}")
+        print(f"  {b['id']}: {summary(y)}")
         if "agents" in x and "agents" in y:
             metrics(x["agents"], y["agents"])
         else:
@@ -141,13 +200,15 @@ def compare(ids):
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="eval")
     commands = parser.add_subparsers(dest="command", required=True)
-    commands.add_parser("run").add_argument("test")
+    runner = commands.add_parser("run")
+    runner.add_argument("test")
+    runner.add_argument("--repeat", type=repeat_count, default=1)
     commands.add_parser("compare").add_argument("ids", nargs="*")
     commands.add_parser("history")
     args = parser.parse_args(argv)
     try:
         if args.command == "run":
-            return run_tasks(args.test)
+            return run_tasks(args.test, args.repeat)
         if args.command == "compare":
             compare(args.ids)
         else:
