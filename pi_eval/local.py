@@ -17,15 +17,15 @@ from .sandbox import container, docker, fingerprint, hashes, image_for, verify
 from .usage import collect
 
 
-def check_solution(image, task, candidate):
+def check_solution(image, task, candidate, result):
     if candidate.is_symlink() or not candidate.is_file():
         return 0
     with container(image, "--network=none") as cid:
         docker("cp", str(candidate), cid + ":/app/runs.py")
-        return verify(image, cid, task / "tests")
+        return verify(image, cid, task / "tests", result)
 
 
-def check_project(image, task, app):
+def check_project(image, task, app, result):
     # Export project sources only. Never transfer the local Pi home or session files.
     with tempfile.TemporaryDirectory() as tmp, container(image, "--network=none") as cid:
         files = Path(tmp) / "project"
@@ -42,7 +42,7 @@ def check_project(image, task, app):
         docker("exec", cid, "sh", "-c", "find /app -mindepth 1 -delete")
         docker("cp", str(files) + "/.", cid + ":/app")
         docker("exec", "-u", "root", cid, "chmod", "-R", "a+rX", "/app")
-        return verify(image, cid, task / "tests")
+        return verify(image, cid, task / "tests", result)
 
 
 def instructions(path):
@@ -131,7 +131,8 @@ def run_trial(pi, task, image, bundle, transcripts, label, headless=False):
                       image=image, mode="local-headless" if headless else "local-interactive")
         if result["finished"] and code == 0 and not result["provider_error"]:
             try:
-                result["reward"] = check_project(image, task, app) if project.is_dir() else check_solution(image, task, candidate)
+                result["reward"] = (check_project(image, task, app, result) if project.is_dir()
+                                    else check_solution(image, task, candidate, result))
                 result["status"] = "pass" if result["reward"] else "fail"
             except (RuntimeError, OSError, ValueError, subprocess.TimeoutExpired) as exc:
                 result.update(status="error", error="Verification: " + str(exc))

@@ -165,6 +165,8 @@ def run_selected(selection, tasks, repeat, proxy):
                 run["tasks"][name] = result
                 save(folder, run)
                 print(item["status"], item.get("error", ""), item.get("seconds", "-"), "s")
+                if item.get("verifier"):
+                    print("Verifier:", item["verifier"].splitlines()[-1][:300])
                 limited = item.get("provider_error") or item.get("upstream", {}).get("429")
                 if proxy and (proxy.error or item["status"] == "incomplete" and limited):
                     # Later trials would fail the same way.

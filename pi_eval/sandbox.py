@@ -49,7 +49,8 @@ def container(image, *opts):
         docker("rm", "-f", cid, check=False)
 
 
-def verify(image, cid, tests):
+def verify(image, cid, tests, result):
+    """Return the reward. When it is 0, keep the end of the verifier output in result["verifier"]."""
     # Move the candidate as a tar stream, never extract agent-controlled files on the host.
     with container(image, "--network=none") as clean:
         docker("exec", clean, "sh", "-c", "find /app -mindepth 1 -delete")
@@ -58,10 +59,14 @@ def verify(image, cid, tests):
         docker("cp", str(tests), clean + ":/tests")
         docker("exec", "-u", "root", clean, "sh", "-c",
                "mkdir -p /logs/verifier; chown node /logs/verifier; chmod -R a+rX /tests")
-        docker("exec", clean, "sh", "/tests/test.sh", timeout=30)
+        run = docker("exec", clean, "sh", "/tests/test.sh", timeout=30)
         value = docker("exec", clean, "cat", "/logs/verifier/reward.txt").stdout.strip()
         if value not in (b"0", b"1"):
             raise RuntimeError("Invalid verifier reward")
+        if value == b"0":
+            # Candidate code can influence this text, so drop terminal control characters.
+            text = ((run.stdout or b"") + (run.stderr or b"")).decode(errors="replace").strip()[-2000:]
+            result["verifier"] = "".join(c for c in text if c.isprintable() or c == "\n")
         return int(value)
 
 
@@ -109,9 +114,10 @@ def trial(task, snapshot, proxy=None, transcripts=None):
         elapsed = round(time.monotonic() - start, 2)
         usage = json.loads(docker("exec", "-i", cid, "python3", "-", AGENT + "/sessions",
                                   data=Path(__file__).with_name("usage.py").read_bytes()).stdout)
-        reward = verify(image, cid, task / "tests")
+        details = {}
+        reward = verify(image, cid, task / "tests", details)
         ok = process.returncode == 0 and usage["finished"] and not usage.get("provider_error")
-        result = {**usage, "seconds": elapsed, "image": image, "reward": reward,
+        result = {**usage, **details, "seconds": elapsed, "image": image, "reward": reward,
                   "status": ("pass" if reward else "fail") if ok else "incomplete"}
         if proxy:
             # Counted on the host, so this is independent of what Pi reports.
