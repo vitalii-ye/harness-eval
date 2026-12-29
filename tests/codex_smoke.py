@@ -62,14 +62,22 @@ def call(name, arguments):
     return {"type": "function_call", "name": name, "arguments": json.dumps(arguments)}
 
 
+def launch(number, agent):
+    # The call shape that the harness's go skill prescribes.
+    return call("subagent", {"agent": agent, "label": agent, "cwd": "/app", "context": "fresh", "async": False,
+                             "output": f"/app/.audit/runs/{number:02d}-{agent}.md",
+                             "options": {"maxOutput": {"lines": 15}}, "task": "Merge equal runs"})
+
+
 def script():
     solution = (ROOT / "tasks/runs/solution/runs.py").read_text(encoding="utf-8")
     write = "cat > /app/runs.py <<'EOF'\n" + solution + "\nEOF\n"
+    probe = "node -e \"$(cat <<'EOF'\n" + PROBE + "\nEOF\n)\""
     return [
-        call("subagent_workflow", {"file": "/home/node/agent/skills/go/delivery.js", "cwd": "/app", "async": False,
-                                   "args": {"stages": ["sigma", "qa-gen", "review"], "task": "Merge equal runs"}}),
-        call("bash", {"command": write + "node -e \"$(cat <<'EOF'\n" + PROBE + "\nEOF\n)\""}),
-        say("READY\n\nImplemented."), say("PASS\n\nChecked."), say("PASS\n\nReviewed."), say("Delivered."),
+        launch(1, "sigma"), call("bash", {"command": write + probe}), say("READY\n\nImplemented."),
+        launch(2, "qa-gen"), say("PASS\n\nChecked."),
+        launch(3, "review"), say("PASS\n\nReviewed."),
+        say("Delivered."),
     ]
 
 
