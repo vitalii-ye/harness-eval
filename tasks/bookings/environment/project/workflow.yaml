@@ -1,0 +1,9 @@
+workflows:
+  bookings:
+    depends_on: ["*.mjs"]
+    verification:
+      - node --test
+  occupancy:
+    depends_on: ["schedule.mjs", "log.mjs"]
+    verification:
+      - node occupancy_probe.mjs
