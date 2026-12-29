@@ -31,6 +31,19 @@ workflows:
       - "docker build -t pi-eval-runs:1.12.0 tasks/runs/environment"
       - "docker run --rm --network none --entrypoint pi pi-eval-runs:1.12.0 --version"
       - "uv run --offline --locked python -m pi_eval.harbor_cli run --path tasks/runs --agent oracle --env docker --jobs-dir jobs --job-name runs-oracle"
+  codex-isolated:
+    depends_on:
+      - "pi_eval/codex.py"
+      - "pi_eval/sandbox.py"
+      - "pi_eval/usage.py"
+      - "eval_runtime/**"
+      - "tasks/runs/**"
+      - "tests/codex_smoke.py"
+      - "pyproject.toml"
+      - "uv.lock"
+    # Requires Docker and the sibling harness checkout; replies are scripted, so no model or login is used.
+    verification:
+      - "uv run --offline --locked python tests/codex_smoke.py"
   harbor-pi-live:
     depends_on:
       - "pi_eval/**"

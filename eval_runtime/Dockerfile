@@ -1,7 +1,7 @@
 ARG BASE
 FROM ${BASE}
 USER root
-RUN apt-get update && apt-get install -y --no-install-recommends git ripgrep && rm -rf /var/lib/apt/lists/*
+RUN apt-get update && apt-get install -y --no-install-recommends git python-is-python3 ripgrep && rm -rf /var/lib/apt/lists/*
 ENV HOME=/home/node PI_CODING_AGENT_DIR=/home/node/agent PI_SKIP_VERSION_CHECK=1
 WORKDIR /home/node/agent/npm
 COPY package*.json ./

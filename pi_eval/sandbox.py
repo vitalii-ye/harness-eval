@@ -1,10 +1,12 @@
 """Build only on a runtime/task cache miss. Trial files never enter a build context."""
 import hashlib
+import io
 import json
 import os
 import subprocess
+import tarfile
 import time
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from pathlib import Path
 
 RUNTIME = Path(__file__).resolve().parents[1] / "eval_runtime"
@@ -63,30 +65,59 @@ def verify(image, cid, tests):
         return int(value)
 
 
-def trial(task, snapshot):
+def keep_transcripts(cid, dest):
+    # Session files come from the container, so extract only regular JSONL files inside dest.
+    data = docker("cp", cid + ":" + AGENT + "/sessions/.", "-").stdout
+    with tarfile.open(fileobj=io.BytesIO(data)) as archive:
+        archive.extractall(dest, [m for m in archive if m.isfile() and m.name.endswith(".jsonl")], filter="data")
+
+
+def trial(task, snapshot, proxy=None, transcripts=None):
+    """Run one trial with OPENAI_API_KEY, or on a ChatGPT subscription through a started codex.Proxy."""
     image = image_for(task)
     prompt = (task / "instruction.md").read_text(encoding="utf-8").strip()
-    with container(image) as cid:
+    with (proxy.network(image) if proxy else nullcontext()) as network, \
+            container(image, *(["--network", network] if network else [])) as cid:
         docker("cp", str(snapshot), cid + ":/opt/harness")
         docker("exec", "-u", "root", cid, "chmod", "-R", "a+rX", "/opt/harness")
         docker("exec", cid, "node", "/opt/harness/scripts/setup.mjs", "--apply")
         if (snapshot / ".pi/extensions").is_dir():
             docker("exec", cid, "cp", "-R", "/opt/harness/.pi/extensions", AGENT + "/")
+        if proxy:
+            proxy.configure(cid)
+        # Only the model process gets the selected credential. No global Pi home is mounted.
+        env = ["-e", "PI_OFFLINE=1"] if proxy else ["-e", "OPENAI_API_KEY"]
         # Fail before any API request if the command template or agent extension is missing.
-        listing = docker("exec", "-i", cid, "pi", "--mode", "rpc", "--no-session",
+        listing = docker("exec", "-i", *(env if proxy else []), cid, "pi", "--mode", "rpc", "--no-session",
                          data=b'{"type":"get_commands"}\n', timeout=45)
         commands = {item["name"] for line in listing.stdout.splitlines() if line.startswith(b"{")
                     for item in json.loads(line).get("data", {}).get("commands", [])}
         if not {"go", "skill:go", "subagents"}.issubset(commands):
             raise RuntimeError("Pi did not load the go template, skill and subagent extension")
+        before = dict(proxy.statuses) if proxy else {}
         start = time.monotonic()
-        # Only the model process gets the selected credential. No global Pi home is mounted.
-        process = docker("exec", "-e", "OPENAI_API_KEY", cid, "pi", "--print", "--mode", "json",
-                         "--", "/go " + prompt, timeout=int(os.getenv("EVAL_TIMEOUT", "1800")), check=False)
+        try:
+            process = docker("exec", *env, cid, "pi", "--print", "--mode", "json",
+                             "--", "/go " + prompt, timeout=int(os.getenv("EVAL_TIMEOUT", "1800")), check=False)
+        finally:
+            # With a placeholder token the transcripts hold no credential, so they are safe to keep.
+            if proxy and transcripts:
+                try:
+                    keep_transcripts(cid, transcripts)
+                except (RuntimeError, OSError, tarfile.TarError, subprocess.TimeoutExpired) as exc:
+                    print("Warning: could not keep all transcripts:", exc)
         elapsed = round(time.monotonic() - start, 2)
         usage = json.loads(docker("exec", "-i", cid, "python3", "-", AGENT + "/sessions",
                                   data=Path(__file__).with_name("usage.py").read_bytes()).stdout)
         reward = verify(image, cid, task / "tests")
         ok = process.returncode == 0 and usage["finished"] and not usage.get("provider_error")
-        return {**usage, "seconds": elapsed, "image": image, "reward": reward,
-                "status": ("pass" if reward else "fail") if ok else "incomplete"}
+        result = {**usage, "seconds": elapsed, "image": image, "reward": reward,
+                  "status": ("pass" if reward else "fail") if ok else "incomplete"}
+        if proxy:
+            # Counted on the host, so this is independent of what Pi reports.
+            result["upstream"] = {k: n - before.get(k, 0) for k, n in proxy.statuses.items() if n > before.get(k, 0)}
+            if not ok and proxy.error:
+                result["error"] = proxy.error
+            elif not ok and result["upstream"].get("429"):
+                result["error"] = "ChatGPT usage or rate limit reached"
+        return result

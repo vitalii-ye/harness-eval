@@ -1181,8 +1181,10 @@ source = { editable = "." }
 dependencies = [
     { name = "harbor" },
     { name = "pydantic" },
-    { name = "pydantic-ai-slim" },
+    { name = "pydantic-ai-slim", extra = ["openai"] },
     { name = "pydantic-evals" },
+    { name = "starlette" },
+    { name = "uvicorn" },
 ]
 
 [package.dev-dependencies]
@@ -1194,8 +1196,10 @@ dev = [
 requires-dist = [
     { name = "harbor", specifier = "==0.32.0" },
     { name = "pydantic", specifier = "==2.14.4" },
-    { name = "pydantic-ai-slim", specifier = "==2.85.0" },
+    { name = "pydantic-ai-slim", extras = ["openai"], specifier = "==2.85.0" },
     { name = "pydantic-evals", specifier = "==2.85.0" },
+    { name = "starlette", specifier = "==1.11.2" },
+    { name = "uvicorn", specifier = "==0.58.0" },
 ]
 
 [package.metadata.requires-dev]
@@ -1310,6 +1314,12 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/0a/f8/2504cdc38bc787ac19d429bd168034d590c402002a8af4c78fd7e1d725cd/pydantic_ai_slim-2.85.0.tar.gz", hash = "sha256:0e5d6321082aa17c92404c34187dbd286133859a0975a75670e9e07718057f49", size = 3875325, upload-time = "2026-12-28T17:33:38.178Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/15/20/88654a3f830f9fceee4e822d68018f740cf8bd41febeca2e7c294f3a957a/pydantic_ai_slim-2.85.0-py3-none-any.whl", hash = "sha256:b03de27f6aa1c9962ff20221fd23a10f8c4fbf6f71cd917f0441f38f30f5ca57", size = 4424667, upload-time = "2026-12-28T17:33:27.824Z" },
+]
+
+[package.optional-dependencies]
+openai = [
+    { name = "openai" },
+    { name = "tiktoken" },
 ]
 
 [[package]]

@@ -5,6 +5,7 @@ import os
 import shutil
 import subprocess
 import sys
+from contextlib import nullcontext
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -120,31 +121,42 @@ def metrics(before, after):
         print(f"{name:16}" + "".join(values))
 
 
-def run_tasks(selection, repeat=1):
+def run_tasks(selection, repeat=1, codex=False):
     tasks = {p.name: p for p in sorted((ROOT / "tasks").iterdir()) if (p / "task.toml").is_file()}
     selected = list(tasks) if selection == "all" else [selection]
     if not selected or any(n not in tasks for n in selected):
         raise ValueError("Available tests: " + ", ".join(tasks))
     if not shutil.which("docker") or docker("info", check=False).returncode:
         raise RuntimeError("Start Docker with Linux containers before running tests.")
-    if not os.getenv("OPENAI_API_KEY"):
-        raise RuntimeError("Set OPENAI_API_KEY for live evaluation.")
+    if codex:
+        from .codex import Proxy  # Only this mode needs the login and server libraries.
+        route = Proxy()
+    elif not os.getenv("OPENAI_API_KEY"):
+        raise RuntimeError("Set OPENAI_API_KEY, or use --codex for a ChatGPT subscription.")
+    else:
+        route = nullcontext()
+    with route as proxy:
+        return run_selected(selection, [tasks[name] for name in selected], repeat, proxy)
+
+
+def run_selected(selection, tasks, repeat, proxy):
     folder = allocate()
     bundle = folder / "harness"
     files = snapshot(SOURCE, bundle)
     run = dict(id=folder.name, time=datetime.now(timezone.utc).isoformat(timespec="seconds"),
-               name=selection, files=files, hash=fingerprint(files), tasks={}, status="running")
+               name=selection, mode="docker-codex" if proxy else "docker-api", files=files, hash=fingerprint(files), tasks={}, status="running")
     save(folder, run)
     print(f"Run {folder.name}  {selection}  harness {run['hash'][:12]}", flush=True)
+    stopped = False
     try:
-        for name in selected:
-            task = tasks[name]
+        for task in tasks:
+            name = task.name
             task_hash = fingerprint(hashes(task))
             trials = []
             for number in range(1, repeat + 1):
                 print(f"Running {name} {number}/{repeat}", flush=True)
                 try:
-                    item = trial(task, bundle)
+                    item = trial(task, bundle, proxy, folder / "sessions" / name / str(number)) if proxy else trial(task, bundle)
                 except (RuntimeError, OSError, ValueError, subprocess.TimeoutExpired) as exc:
                     reason = "Timeout" if isinstance(exc, subprocess.TimeoutExpired) else str(exc)
                     item = {"status": "error", "error": reason}
@@ -153,11 +165,19 @@ def run_tasks(selection, repeat=1):
                 run["tasks"][name] = result
                 save(folder, run)
                 print(item["status"], item.get("error", ""), item.get("seconds", "-"), "s")
+                limited = item.get("provider_error") or item.get("upstream", {}).get("429")
+                if proxy and (proxy.error or item["status"] == "incomplete" and limited):
+                    # Later trials would fail the same way.
+                    print("Stopping:", item.get("error", "the subscription is unavailable"))
+                    stopped = True
+                    break
             print(name, summary(result))
             stage_table(result)
             if "agents" in result:
                 metrics({}, result["agents"])
-        run["status"] = "pass" if all(t["status"] == "pass" for t in run["tasks"].values()) else "failed"
+            if stopped:
+                break
+        run["status"] = "pass" if not stopped and all(t["status"] == "pass" for t in run["tasks"].values()) else "failed"
     finally:
         if run["status"] == "running":
             run["status"] = "interrupted"
@@ -178,6 +198,8 @@ def compare(ids):
     except KeyError as err:
         raise ValueError(f"Unknown run {err.args[0]}") from None
     print(f"{a['id']} -> {b['id']}   agent metrics are deltas (right minus left)")
+    if a.get("mode") != b.get("mode"):
+        print("Warning: run modes differ:", a.get("mode", "docker-api"), "->", b.get("mode", "docker-api"))
     changed = [f for f in sorted(a["files"].keys() | b["files"].keys())
                if a["files"].get(f) != b["files"].get(f)]
     print("Harness changes:", ", ".join(changed) or "none")
@@ -203,13 +225,19 @@ def main(argv=None):
     runner = commands.add_parser("run")
     runner.add_argument("test")
     runner.add_argument("--repeat", type=repeat_count, default=1)
+    runner.add_argument("--codex", action="store_true",
+                        help="use a ChatGPT subscription; the login stays on the host and the container has no internet")
+    commands.add_parser("login", help="sign in with ChatGPT for --codex runs")
     commands.add_parser("compare").add_argument("ids", nargs="*")
     commands.add_parser("history")
     args = parser.parse_args(argv)
     try:
         if args.command == "run":
-            return run_tasks(args.test, args.repeat)
-        if args.command == "compare":
+            return run_tasks(args.test, args.repeat, args.codex)
+        if args.command == "login":
+            from .codex import login
+            login()
+        elif args.command == "compare":
             compare(args.ids)
         else:
             for r in history():

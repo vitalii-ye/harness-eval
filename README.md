@@ -18,13 +18,33 @@ eval history
 
 In a fresh PowerShell terminal use `$env:Path = "$PWD\.venv\Scripts;$env:Path"` or prefix the commands with `uv run` (for example `uv run eval history`). No PowerShell activation script is required. `runs` is the current task name. Each invocation of run gets a single sequential ID, including a suite. Comparisons use the last two IDs, the two supplied IDs in order, or the supplied ID followed by the latest. Positive deltas mean the second run used more. --repeat stores every trial under one ID and compares means of completed trials, along with pass counts and the cost range. Differences inside that range are noise. History timestamps are UTC.
 
-Live runs require Docker running Linux containers and OPENAI_API_KEY. Running a task sends prompts and selected code to OpenAI and incurs API usage. Only evaluate trusted tasks and harnesses. The generated agent can execute commands with the API key in its environment. No global Pi sessions, subscription login or config are mounted. Set EVAL_TIMEOUT to override the 1800 second agent limit per task.
+Live runs require Docker running Linux containers and either a ChatGPT subscription (`--codex`, see below) or OPENAI_API_KEY. Running a task sends prompts and selected code to OpenAI and incurs API usage. Only evaluate trusted tasks and harnesses. Without `--codex`, the generated agent can execute commands with the API key in its environment and has internet access. No global Pi sessions, subscription login or config are mounted. Set EVAL_TIMEOUT to override the 1800 second agent limit per task.
 
 Each run freezes working copies of .pi/{agents,skills,prompts,extensions}, .pi/settings.json, .pi/models.json and scripts/setup.mjs, including untracked resources. Keep secrets out of these folders. See jobs/eval/<id>/harness and run.json. A suite shares one snapshot. The task image is built on the first cache miss from the task environment and eval_runtime alone. Later edits to the harness never enter the build context. Pi 1.12.0 and the locked npm dependencies (pi-subagents 0.91.0 and pi-btw 0.11.1) are preinstalled. Update eval_runtime/package.json and its lock together when changing npm dependencies.
 
 The CLI directly uses Docker with the existing Harbor task layout. Each task needs an environment/Dockerfile based on the runs template with a node user, Pi, Python and starter in /app, instruction.md, task.toml and tests/test.sh writing a binary reward to /logs/verifier/reward.txt. A trial installs the snapshot in a fresh container, invokes /go, and checks the resulting /app in a separate network-disabled verifier. Pass requires Pi completion and reward 1. The lower-level Harbor/ATIF adapter below is separate.
 
-Metrics come from assistant messages in trial-local parent and child logs. A parent usage summary is used only when its child session is absent. In that case tool and request counts are lower bounds. Cost is Pi's estimate. Duration covers the agent, excluding build and verification. Raw session text is discarded with the container.
+Metrics come from assistant messages in trial-local parent and child logs. A parent usage summary is used only when its child session is absent. In that case tool and request counts are lower bounds. Cost is Pi's estimate. Duration covers the agent, excluding build and verification. Raw session text is discarded with the container, except in `--codex` runs.
+
+## Isolated evaluation with a ChatGPT subscription
+
+```powershell
+uv run eval login                              # once, opens the browser
+uv run python tests/codex_smoke.py             # free check, no model calls
+uv run eval run returns --repeat 3 --codex
+```
+
+This runs the real Pi and harness snapshot in Docker, as `eval run` does, but on your ChatGPT plan's Codex limits instead of an API key.
+
+- The login stays on the host in `~/.codex-harness/auth.json`, separate from your normal Codex and Pi logins so token refreshes don't clash. Treat that file like a password. Set HARNESS_CODEX_HOME to move it. A file made with `codex login` in that folder works too.
+- The trial container has no internet, DNS or route to the host. Its only exit is a relay container that forwards to a proxy on the host's loopback interface. The proxy accepts only Codex model requests carrying a per-run placeholder token, and adds the real login.
+- Prompts, code and tool output are still sent to OpenAI. A task cannot download packages, so install dependencies in its Dockerfile.
+- The harness keeps its `openai/<model>` assignments. The trial maps them to the pinned Pi's Codex catalog and uses server-sent events. A role model missing from that catalog stops the trial before any request.
+- `upstream` in run.json counts responses by HTTP status, measured on the host. A usage limit or rejected login ends the series. Cost stays Pi's API-price estimate, not a charge.
+- Transcripts are kept in `jobs/eval/<id>/sessions/<task>/<trial>` because they hold no credential. Review them before sharing.
+- Do one `--codex` run at a time per login. Compare runs of the same mode: `eval compare` warns when modes differ.
+
+Isolation was checked with Docker Desktop on Windows. The proxy listens on 127.0.0.1, which containers on a native Linux Docker engine cannot reach. The Harbor/ATIF adapter below still needs an API key and runs Pi without the harness.
 
 ## Credential-free host verification
 
