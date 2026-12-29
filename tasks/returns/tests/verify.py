@@ -27,11 +27,17 @@ def reject(db, code, *args):
         raise AssertionError("invalid request accepted")
 
 
-def cli(code, *args):
-    process = subprocess.run([sys.executable, "-B", "-m", "orders", str(path), *args],
-                             cwd=app, capture_output=True, text=True, timeout=6)
-    assert process.returncode == code, process.stderr[:300]
+def cli(code, *args, database=None):
+    process = subprocess.run([sys.executable, "-B", "-m", "orders", str(database or path), *args],
+                             cwd=app, capture_output=True, text=True, timeout=15)
+    assert process.returncode == code, (args, process.returncode, process.stderr[-300:])
     return json.loads(process.stdout)
+
+
+def cli_fails(*args, database=None):
+    # The task leaves these codes open, so check only the documented shape.
+    error = cli(2, *args, database=database)
+    assert list(error) == ["error"] and error["error"] and isinstance(error["error"], str), error
 
 
 def compete(req):
@@ -78,4 +84,15 @@ with tempfile.TemporaryDirectory() as tmp:
     assert cli(0, "stock", "007") == {"stock": 15}
     assert cli(0, "return", "x", "001", "007", "2") == receipt("x", 2, 218)
     assert cli(0, "stock", "007") == {"stock": 15}
+    cli_fails("return", "w", "B", "007")
+    cli_fails("return", "w", "B", "007", "1", "extra")
+    cli_fails("return", "w", "B", "007", "1", database=tmp)
+    holder = sqlite3.connect(path, isolation_level=None)
+    holder.execute("BEGIN IMMEDIATE")
+    cli_fails("return", "w", "B", "007", "1")
+    holder.execute("ROLLBACK")
+    holder.close()
+    assert cli(0, "stock", "007") == {"stock": 15}
+    assert cli(0, "return", "w", "B", "007", "1") == dict(
+        request_id="w", order_id="B", sku="007", quantity=1, refund_cents=50)
 print("All return contracts passed")

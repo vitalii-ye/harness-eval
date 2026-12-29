@@ -113,6 +113,7 @@ def test_failure_recorded(tmp_path, monkeypatch):
 
 def test_container_protocol(tmp_path, monkeypatch):
     calls = []
+    reward = b"1"
     write(tmp_path / "instruction.md", "implement task")
     monkeypatch.setattr(sandbox, "image_for", lambda _: "cached")
     def fake(*args, **kwargs):
@@ -125,12 +126,18 @@ def test_container_protocol(tmp_path, monkeypatch):
         elif "python3" in args:
             data = b'{"finished":true,"agents":{}}'
         elif "cat" in args:
-            data = b"1"
+            data = reward
+        elif "/tests/test.sh" in args:
+            data = b"Traceback\nAssertionError: \x1b[31mlocked database"
         return subprocess.CompletedProcess([], 0, stdout=data)
     monkeypatch.setattr(sandbox, "docker", fake)
     result = sandbox.trial(tmp_path, tmp_path / "snapshot")
-    assert result["status"] == "pass"
+    assert result["status"] == "pass" and "verifier" not in result
     assert any("/go implement task" in call and "OPENAI_API_KEY" in call for call in calls)
     assert any("verifier:/tests" in call for call in calls)
     assert not any("agent:/tests" in call for call in calls)
     assert [call[-1] for call in calls if call[0]=="rm"] == ["verifier", "agent"]
+    reward = b"0"
+    result = sandbox.trial(tmp_path, tmp_path / "snapshot")
+    assert result["status"] == "fail"
+    assert result["verifier"] == "Traceback\nAssertionError: [31mlocked database"

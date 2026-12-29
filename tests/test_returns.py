@@ -26,9 +26,22 @@ def test_returns_contract(tmp_path):
         shutil.copyfile(path, app / path.name)
     result = verify()
     assert result.returncode == 0, result.stderr
+    orders = app / "orders.py"
+    solved = orders.read_text()
+    for handled in ("raise SystemExit(fail(\"invalid_arguments\"))", "except sqlite3.Error"):
+        broken = {"raise": "super().error(message)", "except": "except ZeroDivisionError"}[handled.split()[0]]
+        assert handled in solved
+        orders.write_text(solved.replace(handled, broken))
+        assert verify().returncode != 0, handled
+    orders.write_text(solved)
     storage = app / "storage.py"
     storage.write_text(storage.read_text().replace("COALESCE(SUM(units),0)", "units"))
     assert verify().returncode != 0
+
+
+def test_returns_prompt_leaves_the_workflow_to_the_harness():
+    text = (TASK / "instruction.md").read_text().lower()
+    assert not [word for word in ("architect", "tdd", "qa", "review") if word in text.replace(".", " ").split()]
 
 
 def test_repair_trace(tmp_path):
